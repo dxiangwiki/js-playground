@@ -45,6 +45,9 @@ body{
   display:none;
   z-index:999;
 }
+.menu-item:hover .submenu{
+  display:block;
+}
 .submenu-item{
   padding:7px 16px;
 }
@@ -56,10 +59,6 @@ body{
   float:right;
   font-size:12px;
 }
-.menu-item:hover .submenu{
-  display:block;
-}
-/* 分割线 */
 .submenu-divider{
   height:1px;
   background:#444;
@@ -73,6 +72,8 @@ body{
   padding:12px 16px;
   background:#1e1e1e;
   border-bottom:1px solid #333;
+  flex-wrap:wrap;
+  gap:8px;
 }
 .title{
   font-size:18px;
@@ -119,6 +120,19 @@ button{
   color:#aaa;
   font-size:14px;
   margin:0 6px;
+}
+/* 提示条 */
+.toast{
+  position:fixed;
+  bottom:24px;
+  left:50%;
+  transform:translateX(-50%);
+  background:#333;
+  color:#fff;
+  padding:8px 16px;
+  border-radius:6px;
+  z-index:1000;
+  display:none;
 }
 /* 主体区域 */
 .main-wrap{
@@ -186,6 +200,7 @@ button{
 <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.45.0/min/vs/loader.js"></script>
 </head>
 <body>
+<div class="toast" id="toast"></div>
 <!-- ========== 菜单栏 ========== -->
 <div class="menu-bar">
   <div class="menu-item">
@@ -249,7 +264,7 @@ button{
   <span>JavaScript</span>
 </div>
 <input type="file" id="fileInput" accept=".js,.txt">
-<iframe id="sandbox" style="display:none"></iframe>
+<iframe id="sandbox" sandbox="allow-scripts" style="display:none"></iframe>
 <script>
 let editor;
 const outputDom = document.getElementById('output');
@@ -257,21 +272,32 @@ const sandbox = document.getElementById('sandbox');
 const runStatus = document.getElementById('runStatus');
 const statLine = document.getElementById('statLine');
 const statChar = document.getElementById('statChar');
+const toastEl = document.getElementById('toast');
 const DEFAULT_FONT_SIZE = 14;
+const RUN_TIMEOUT = 2000;
 let currentFontSize = Number(localStorage.getItem('jsPlayFont')) || DEFAULT_FONT_SIZE;
+
+function showToast(msg){
+  toastEl.textContent = msg;
+  toastEl.style.display = 'block';
+  setTimeout(()=>toastEl.style.display='none',1500);
+}
+
 // 拖拽分割条
 const resizer = document.getElementById('resizer');
 const consolePanel = document.getElementById('consolePanel');
 const editorDom = document.getElementById('editor');
 let isDragging = false;
 const initConsoleHeight = 280;
+
 function setLayout(){
+  if(!editor) return;
   const mainWrapRect = document.querySelector('.main-wrap').getBoundingClientRect();
   const totalH = mainWrapRect.height;
   const editorH = totalH - initConsoleHeight - 6;
   editorDom.style.height = `${editorH}px`;
   consolePanel.style.height = `${initConsoleHeight}px`;
-  if(editor) editor.layout();
+  editor.layout();
 }
 resizer.addEventListener('mousedown', (e)=>{
   isDragging = true;
@@ -286,8 +312,7 @@ document.addEventListener('mousemove', (e)=>{
   let consoleH = totalHeight - mouseY;
   const minEditorH = 100;
   const minConsoleH = 100;
-  if(consoleH < minConsoleH) consoleH = minConsoleH;
-  if( (totalHeight - consoleH) < minEditorH ) consoleH = totalHeight - minEditorH;
+  consoleH = Math.max(minConsoleH, Math.min(totalHeight - minEditorH, consoleH));
   consolePanel.style.height = `${consoleH}px`;
   editorDom.style.height = `${totalHeight - consoleH -6}px`;
   editor.layout();
@@ -299,87 +324,43 @@ document.addEventListener('mouseup', ()=>{
   }
 });
 window.addEventListener('resize',()=> setLayout());
+
 require.config({ paths: { vs: 'https://cdn.jsdelivr.net/npm/monaco-editor@0.45.0/min/vs' } });
 require(['vs/editor/editor.main'], ()=>{
-  // ========== 代码片段 Snippet ==========
   monaco.languages.registerCompletionItemProvider("javascript", {
     provideCompletionItems: () => {
       const snippets = [
-        {
-          label:"for",
-          insertText:"for (let ${1:i} = 0; ${1:i} < ${2:length}; ${1:i}++) {\n\t$0\n}",
-          detail:"普通for循环"
-        },
-        {
-          label:"forof",
-          insertText:"for (const ${1:item} of ${2:array}) {\n\t$0\n}",
-          detail:"for of循环"
-        },
-        {
-          label:"forin",
-          insertText:"for (const ${1:key} in ${2:obj}) {\n\t$0\n}",
-          detail:"for in循环"
-        },
-        {
-          label:"foreach",
-          insertText:"${1:array}.forEach(${2:item} => {\n\t$0\n});",
-          detail:"数组forEach"
-        },
-        {
-          label:"function",
-          insertText:"function ${1:funcName}(${2}) {\n\t$0\n}",
-          detail:"函数声明"
-        },
-        {
-          label:"fun",
-          insertText:"function ${1:funcName}(${2}) {\n\t$0\n}",
-          detail:"函数声明简写"
-        },
-        {
-          label:"if",
-          insertText:"if (${1:condition}) {\n\t$0\n}",
-          detail:"if判断"
-        },
-        {
-          label:"ifelse",
-          insertText:"if (${1:condition}) {\n\t$2\n} else {\n\t$0\n}",
-          detail:"if else"
-        },
-        {
-          label:"try",
-          insertText:"try {\n\t$1\n} catch(${2:err}) {\n\t$0\n}",
-          detail:"try catch"
-        },
-        {
-          label:"clog",
-          insertText:"console.log(${1})$0",
-          detail:"console.log"
-        }
+        { label:"for", insertText:"for (let ${1:i} = 0; ${1:i} < ${2:length}; ${1:i}++) {\n\t$0\n}", detail:"普通for循环" },
+        { label:"forof", insertText:"for (const ${1:item} of ${2:array}) {\n\t$0\n}", detail:"for of循环" },
+        { label:"forin", insertText:"for (const ${1:key} in ${2:obj}) {\n\t$0\n}", detail:"for in循环" },
+        { label:"foreach", insertText:"${1:array}.forEach(${2:item} => {\n\t$0\n});", detail:"数组forEach" },
+        { label:"function", insertText:"function ${1:funcName}(${2}) {\n\t$0\n}", detail:"函数声明" },
+        { label:"fun", insertText:"function ${1:funcName}(${2}) {\n\t$0\n}", detail:"函数声明简写" },
+        { label:"if", insertText:"if (${1:condition}) {\n\t$0\n}", detail:"if判断" },
+        { label:"ifelse", insertText:"if (${1:condition}) {\n\t$2\n} else {\n\t$0\n}", detail:"if else" },
+        { label:"try", insertText:"try {\n\t$1\n} catch(${2:err}) {\n\t$0\n}", detail:"try catch" },
+        { label:"clog", insertText:"console.log(${1})$0", detail:"console.log" }
       ];
       return {
-        suggestions:snippets.map(s=>{
-          return {
-            label:s.label,
-            kind:monaco.languages.CompletionItemKind.Snippet,
-            insertText:s.insertText,
-            insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
-            detail:s.detail
-          }
-        })
+        suggestions:snippets.map(s=>({
+          label:s.label,
+          kind:monaco.languages.CompletionItemKind.Snippet,
+          insertText:s.insertText,
+          insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+          detail:s.detail
+        }))
       }
     }
   });
   const savedCode = localStorage.getItem('jsPlayCode');
   const defaultCode = `// JS Playground 在线运行器
-// 示例代码，可以直接修改运行
 console.log("Hello World");
 let a = 100;
 let b = 200;
 console.log(a + b);
+console.log({obj: "测试对象", list:[1,2,3]});
 console.warn("⚠️ 警告信息");
 console.error("🔴 错误信息");
-// 语法错误测试：function
-// 输入 for / function / clog 试试代码片段
 `;
   editor = monaco.editor.create(document.getElementById('editor'),{
     value: savedCode || defaultCode,
@@ -393,7 +374,7 @@ console.error("🔴 错误信息");
     snippetSuggestions: "top",
     tabCompletion: "on",
     suggest: {snippetsPreventQuickSuggestions:false},
-    mouseWheelZoom: true, // 原生开启Ctrl+滚轮缩放！
+    mouseWheelZoom: true,
   });
   setLayout();
   outputDom.style.fontSize = currentFontSize + "px";
@@ -406,8 +387,6 @@ console.error("🔴 错误信息");
   editor.onDidChangeCursorPosition(updateStat);
   editor.onDidChangeModelContent(updateStat);
   updateStat();
-
-  // 监听编辑器字体缩放变化，同步更新控制台字体
   editor.onDidChangeConfiguration((event) => {
     if (event.hasChanged(monaco.editor.EditorOption.fontSize)) {
       currentFontSize = editor.getOption(monaco.editor.EditorOption.fontSize);
@@ -415,22 +394,8 @@ console.error("🔴 错误信息");
       outputDom.style.fontSize = currentFontSize + "px";
     }
   });
-
-  // ========== Ctrl + / Ctrl - 快捷键缩放 ==========
-  document.addEventListener('keydown', function (e) {
-    if (e.ctrlKey) {
-      if (e.key === '+' || e.key === '=') {
-        e.preventDefault();
-        setFontSize(currentFontSize + 1);
-      } else if (e.key === '-') {
-        e.preventDefault();
-        setFontSize(currentFontSize - 1);
-      }
-    }
-  });
-
 });
-// 字体控制
+
 function setFontSize(size){
   currentFontSize = Math.max(6, size);
   localStorage.setItem('jsPlayFont', currentFontSize);
@@ -440,13 +405,15 @@ function setFontSize(size){
 document.getElementById("fontPlus").onclick = ()=> setFontSize(currentFontSize +2);
 document.getElementById("fontMinus").onclick = ()=> setFontSize(currentFontSize -2);
 document.getElementById("fontReset").onclick = ()=> setFontSize(DEFAULT_FONT_SIZE);
-// ===== 功能函数 =====
+
 function saveToLocal(){
+  if(!editor) return;
   const code = editor.getValue();
   localStorage.setItem('jsPlayCode', code);
-  alert("✅ 已保存代码到浏览器本地！");
+  showToast("✅ 已保存代码到浏览器本地");
 }
 function exportCodeFile(){
+  if(!editor) return;
   const code = editor.getValue();
   const blob = new Blob([code], {type:"text/javascript"});
   const url = URL.createObjectURL(blob);
@@ -461,26 +428,24 @@ function importFile(){
 }
 function resetCode(){
   const defaultCode = `// JS Playground 在线运行器
-// 示例代码，可以直接修改运行
 console.log("Hello World");
 let a = 100;
 let b = 200;
 console.log(a + b);
+console.log({obj: "测试对象", list:[1,2,3]});
 console.warn("⚠️ 警告信息");
 console.error("🔴 错误信息");
-// 语法错误测试：function
-// 输入 for / function / clog 试试代码片段
 `;
-  editor.setValue(defaultCode);
+  if(editor) editor.setValue(defaultCode);
 }
 function showShortcutHelp(){
   alert(`快捷键列表：
-Ctrl+S     保存代码到浏览器
-Ctrl+Shift+S 导出JS文件
+Ctrl+S        保存代码到浏览器
+Ctrl+Shift+S  导出JS文件
 Ctrl + 鼠标滚轮：缩放字体
-Ctrl + + / Ctrl + -：缩放字体`);
+Ctrl + + / -  缩放字体`);
 }
-// 绑定菜单栏点击事件
+
 document.getElementById('menu-saveLocal').onclick = saveToLocal;
 document.getElementById('menu-exportFile').onclick = exportCodeFile;
 document.getElementById('menu-importFile').onclick = importFile;
@@ -489,71 +454,108 @@ document.getElementById('menu-fontPlus').onclick = ()=> setFontSize(currentFontS
 document.getElementById('menu-fontMinus').onclick = ()=> setFontSize(currentFontSize-2);
 document.getElementById('menu-fontDefault').onclick = ()=> setFontSize(DEFAULT_FONT_SIZE);
 document.getElementById('menu-shortcut').onclick = showShortcutHelp;
-// 原有按钮绑定
+
 document.getElementById('saveLocalBtn').onclick = saveToLocal;
 document.getElementById('exportFileBtn').onclick = exportCodeFile;
 document.getElementById('importFileBtn').onclick = importFile;
 document.getElementById('resetBtn').onclick = resetCode;
 document.getElementById('copyBtn').onclick = async ()=>{
-  await navigator.clipboard.writeText(editor.getValue());
-  alert("✅ 代码复制成功");
+  if(!editor) return;
+  try{
+    await navigator.clipboard.writeText(editor.getValue());
+    showToast("✅ 代码复制成功");
+  }catch(e){
+    showToast("❌ 复制失败");
+  }
 };
 document.getElementById('clearConsoleBtn').onclick = ()=>{
   outputDom.innerHTML = "";
 };
-// 文件导入监听
-document.getElementById('fileInput').onchange = (e)=>{
+
+document.getElementById('fileInput').onchange = async (e)=>{
   const file = e.target.files[0];
   if(!file) return;
-  const reader = new FileReader();
-  reader.onload = evt =>{
-    editor.setValue(evt.target.result);
-  };
-  reader.readAsText(file);
+  try{
+    const text = await file.text();
+    if(editor) editor.setValue(text);
+    showToast("✅ 文件导入成功");
+  }catch(err){
+    showToast("❌ 文件读取失败");
+  }
   e.target.value = '';
 };
-// 运行代码
-document.getElementById('runBtn').onclick = function(){
-  outputDom.innerHTML = "";
-  runStatus.textContent = "执行中...";
-  const code = editor.getValue();
-  sandbox.contentWindow.postMessage({type:"run",code}, "*");
-};
-window.addEventListener('message', e=>{
-  runStatus.textContent = "执行完成";
-  if(e.data.log){
-    outputDom.innerHTML += `<div class="log-text">${e.data.log}</div>`;
-  }else if(e.data.warn){
-    outputDom.innerHTML += `<div class="warn-text">⚠️ ${e.data.warn}</div>`;
-  }else if(e.data.err){
-    outputDom.innerHTML += `<div class="err-text">❌ ${e.data.err}</div>`;
-  }else if(e.data.syntaxErr){
-    outputDom.innerHTML += `<div class="syntax-text">🔴 ${e.data.syntaxErr}</div>`;
-  }else if(e.data.timeout){
-    outputDom.innerHTML += `<div class="timeout-text">⏱️ ${e.data.timeout}</div>`;
+
+// 序列化输出，支持对象
+function formatValue(val){
+  try{
+    return JSON.stringify(val, null, 2);
+  }catch{
+    return String(val);
   }
-  outputDom.scrollTop = outputDom.scrollHeight;
-});
+}
+const origin = location.origin;
 sandbox.srcdoc = `
 <script>
+const origin = '${origin}';
+function formatArgs(args){
+  return args.map(v=>{
+    try{ return JSON.stringify(v,null,2); }catch{ return String(v); }
+  }).join(' ');
+}
 const oldLog = console.log;
 const oldWarn = console.warn;
 const oldErr = console.error;
-console.log = function(...args){window.parent.postMessage({log:args.join(' ')}, '*');oldLog.apply(console,args);}
-console.warn = function(...args){window.parent.postMessage({warn:args.join(' ')}, '*');oldWarn.apply(console,args);}
-console.error = function(...args){window.parent.postMessage({err:args.join(' ')}, '*');oldErr.apply(console,args);}
+console.log = function(...args){window.parent.postMessage({type:'log',text:formatArgs(args)}, origin);oldLog.apply(console,args);}
+console.warn = function(...args){window.parent.postMessage({type:'warn',text:formatArgs(args)}, origin);oldWarn.apply(console,args);}
+console.error = function(...args){window.parent.postMessage({type:'err',text:formatArgs(args)}, origin);oldErr.apply(console,args);}
 window.addEventListener('message', async (e)=>{
+  if(e.origin !== origin) return;
   if(e.data.type === 'run'){
+    const tid = setTimeout(()=>{
+      window.parent.postMessage({type:'timeout'}, origin);
+    }, ${RUN_TIMEOUT});
     try{
       eval(e.data.code);
+      clearTimeout(tid);
+      window.parent.postMessage({type:'done'}, origin);
     }catch(err){
-      window.parent.postMessage({syntaxErr:err.message}, '*');
+      clearTimeout(tid);
+      window.parent.postMessage({type:'syntaxErr',text:err.stack || err.message}, origin);
     }
   }
 })
 <\/script>
 `;
-// ========== Ctrl+S 保存快捷键 ==========
+
+document.getElementById('runBtn').onclick = function(){
+  if(!editor) return;
+  outputDom.innerHTML = "";
+  runStatus.textContent = "执行中...";
+  const code = editor.getValue();
+  sandbox.contentWindow.postMessage({type:"run",code}, origin);
+};
+window.addEventListener('message', e=>{
+  if(e.origin !== origin) return;
+  switch(e.data.type){
+    case 'log':
+      outputDom.innerHTML += `<div class="log-text">${e.data.text}</div>`; break;
+    case 'warn':
+      outputDom.innerHTML += `<div class="warn-text">⚠️ ${e.data.text}</div>`; break;
+    case 'err':
+      outputDom.innerHTML += `<div class="err-text">❌ ${e.data.text}</div>`; break;
+    case 'syntaxErr':
+      outputDom.innerHTML += `<div class="syntax-text">🔴 ${e.data.text}</div>`; break;
+    case 'timeout':
+      runStatus.textContent = "超时终止";
+      outputDom.innerHTML += `<div class="timeout-text">⏱️ 代码执行超时，已终止</div>`;
+      return;
+    case 'done':
+      runStatus.textContent = "执行完成";
+      break;
+  }
+  outputDom.scrollTop = outputDom.scrollHeight;
+});
+
 document.addEventListener('keydown', function(e) {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
     e.preventDefault();

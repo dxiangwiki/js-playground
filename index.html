@@ -244,7 +244,7 @@ button{
   <span>JavaScript</span>
 </div>
 <input type="file" id="fileInput" accept=".js,.txt">
-<iframe id="sandbox" sandbox="allow-scripts" style="display:none"></iframe>
+<div id="sandboxHost" style="display:none"></div>
 
 <script>
 /* ========== 多 CDN 依次降级加载 Monaco ========== */
@@ -312,7 +312,6 @@ async function bootMonaco(){
 /* ========== 全局状态 ========== */
 let editor;
 const outputDom = document.getElementById('output');
-const sandbox = document.getElementById('sandbox');
 const runStatus = document.getElementById('runStatus');
 const statLine = document.getElementById('statLine');
 const statChar = document.getElementById('statChar');
@@ -358,7 +357,7 @@ document.addEventListener('mousemove', (e)=>{
   consoleH = Math.max(minConsoleH, Math.min(totalHeight - minEditorH, consoleH));
   consolePanel.style.height = `${consoleH}px`;
   editorDom.style.height = `${totalHeight - consoleH - 6}px`;
-  editor.layout();
+  if(editor) editor.layout();
 });
 document.addEventListener('mouseup', ()=>{
   if(isDragging){
@@ -531,48 +530,95 @@ document.getElementById('fileInput').onchange = async (e)=>{
   e.target.value = '';
 };
 
-/* ========== 沙箱运行 ========== */
-const origin = location.origin;
-sandbox.srcdoc = `
+/* ========== 沙箱运行 ==========
+   注意：iframe 带 sandbox="allow-scripts" 且无 allow-same-origin，
+   内部是不透明源（origin 为 "null"），因此不能按 location.origin 校验消息来源，
+   改用 e.source === sandbox.contentWindow 校验，postMessage 目标用 "*"。 */
+const SANDBOX_SRCDOC = `
 <script>
-const origin = '${origin}';
 function formatArgs(args){
   return args.map(function(v){
+    if(typeof v === 'string') return v;
     try{ return JSON.stringify(v, null, 2); }catch(e){ return String(v); }
   }).join(' ');
 }
+function send(payload){ window.parent.postMessage(payload, '*'); }
 const oldLog = console.log, oldWarn = console.warn, oldErr = console.error;
-console.log = function(){ var a=[].slice.call(arguments); window.parent.postMessage({type:'log', text:formatArgs(a)}, origin); oldLog.apply(console, a); };
-console.warn = function(){ var a=[].slice.call(arguments); window.parent.postMessage({type:'warn', text:formatArgs(a)}, origin); oldWarn.apply(console, a); };
-console.error = function(){ var a=[].slice.call(arguments); window.parent.postMessage({type:'err', text:formatArgs(a)}, origin); oldErr.apply(console, a); };
+console.log = function(){ var a=[].slice.call(arguments); send({type:'log', text:formatArgs(a)}); oldLog.apply(console, a); };
+console.warn = function(){ var a=[].slice.call(arguments); send({type:'warn', text:formatArgs(a)}); oldWarn.apply(console, a); };
+console.error = function(){ var a=[].slice.call(arguments); send({type:'err', text:formatArgs(a)}); oldErr.apply(console, a); };
 window.addEventListener('message', function(e){
-  if(e.origin !== origin) return;
+  if(e.source !== window.parent) return;
   if(e.data && e.data.type === 'run'){
-    var tid = setTimeout(function(){
-      window.parent.postMessage({type:'timeout'}, origin);
-    }, ${RUN_TIMEOUT});
     try{
       eval(e.data.code);
-      clearTimeout(tid);
-      window.parent.postMessage({type:'done'}, origin);
+      send({type:'done'});
     }catch(err){
-      clearTimeout(tid);
-      window.parent.postMessage({type:'syntaxErr', text: err && err.stack ? err.stack : String(err)}, origin);
+      send({type:'syntaxErr', text: err && err.stack ? err.stack : String(err)});
     }
   }
 });
 <\/script>
 `;
 
+/* 每次运行都新建一个 iframe：旧 iframe 直接移除，
+   既能保证容器干净，也能把卡在死循环里的旧文档连同执行环境一起销毁。 */
+const sandboxHost = document.getElementById('sandboxHost');
+let sbx = null;
+let watchdog = null;
+
+function createSandbox(){
+  if(sbx){
+    sbx.remove();
+    sbx = null;
+  }
+  const f = document.createElement('iframe');
+  f.setAttribute('sandbox', 'allow-scripts');
+  f.style.display = 'none';
+  f.srcdoc = SANDBOX_SRCDOC;
+  sbx = f;
+  return f;
+}
+
+function destroySandbox(){
+  if(sbx){
+    sbx.remove();
+    sbx = null;
+  }
+}
+
+function startWatchdog(){
+  clearTimeout(watchdog);
+  watchdog = setTimeout(()=>{
+    // 死循环会占满 iframe 线程，内部定时器不会触发，只能由父页面销毁 iframe 强制终止
+    runStatus.textContent = "超时终止";
+    outputDom.innerHTML += `<div class="timeout-text">⏱️ 代码执行超时（超过 ${RUN_TIMEOUT / 1000} 秒），已强制终止</div>`;
+    outputDom.scrollTop = outputDom.scrollHeight;
+    destroySandbox();
+  }, RUN_TIMEOUT + 300);
+}
+
 document.getElementById('runBtn').onclick = function(){
   if(!editor) return;
+  clearTimeout(watchdog);
   outputDom.innerHTML = "";
   runStatus.textContent = "执行中...";
-  sandbox.contentWindow.postMessage({ type: "run", code: editor.getValue() }, origin);
+  const code = editor.getValue();
+
+  const f = createSandbox();
+  const onLoad = ()=>{
+    f.removeEventListener('load', onLoad);
+    if(!f.contentWindow) return;
+    f.contentWindow.postMessage({ type: "run", code: code }, "*");
+    startWatchdog();
+  };
+  f.addEventListener('load', onLoad);
+  sandboxHost.appendChild(f);
 };
 
 window.addEventListener('message', e=>{
-  if(e.origin !== origin) return;
+  // 只接受来自当前沙箱 iframe 的消息
+  if(!sbx || e.source !== sbx.contentWindow) return;
   const d = e.data || {};
   switch(d.type){
     case 'log':
@@ -582,12 +628,11 @@ window.addEventListener('message', e=>{
     case 'err':
       outputDom.innerHTML += `<div class="err-text">❌ ${d.text}</div>`; break;
     case 'syntaxErr':
+      clearTimeout(watchdog);
+      runStatus.textContent = "执行出错";
       outputDom.innerHTML += `<div class="syntax-text">🔴 ${d.text}</div>`; break;
-    case 'timeout':
-      runStatus.textContent = "超时终止";
-      outputDom.innerHTML += `<div class="timeout-text">⏱️ 代码执行超时，已终止</div>`;
-      return;
     case 'done':
+      clearTimeout(watchdog);
       runStatus.textContent = "执行完成";
       break;
   }

@@ -15,7 +15,10 @@
 - 支持导入本地 `.js` / `.txt` 文件加载代码
 - 内置常用 JS 代码片段（for、forof、function、if、try、clog 等）
 - 支持调整编辑器字体大小
-- 内置沙盒 iframe 安全执行 JS，控制台区分 log / warn / error 颜色
+- 内置沙盒 iframe 安全执行 JS（`sandbox="allow-scripts"` + 消息来源校验），控制台区分 log / warn / error 颜色
+- 运行超时保护：默认 2 秒，死循环会自动终止并提示
+- 控制台输出对象 / 数组自动 JSON 格式化，报错显示完整调用堆栈
+- Monaco 多 CDN 自动降级（fastly.jsdelivr.net → cdnjs → cdn.jsdelivr.net），全部失败时显示重试提示
 - 代码持久化：浏览器本地缓存记忆上次编写代码
 
 ## 📖 使用说明

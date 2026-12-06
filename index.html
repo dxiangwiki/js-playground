@@ -32,9 +32,7 @@ body{
   cursor:pointer;
   user-select:none;
 }
-.menu-item:hover{
-  background:#333;
-}
+.menu-item:hover{ background:#333; }
 .submenu{
   position:absolute;
   top:100%;
@@ -45,26 +43,12 @@ body{
   display:none;
   z-index:999;
 }
-.menu-item:hover .submenu{
-  display:block;
-}
-.submenu-item{
-  padding:7px 16px;
-}
-.submenu-item:hover{
-  background:#444;
-}
-.submenu-hint{
-  color:#aaa;
-  float:right;
-  font-size:12px;
-}
-.submenu-divider{
-  height:1px;
-  background:#444;
-  margin:4px 0;
-}
-/* ========== 原顶部工具栏 ========== */
+.menu-item:hover .submenu{ display:block; }
+.submenu-item{ padding:7px 16px; }
+.submenu-item:hover{ background:#444; }
+.submenu-hint{ color:#aaa; float:right; font-size:12px; }
+.submenu-divider{ height:1px; background:#444; margin:4px 0; }
+/* ========== 顶部工具栏 ========== */
 .top-bar{
   display:flex;
   align-items:center;
@@ -83,10 +67,7 @@ body{
   align-items:center;
   gap:8px;
 }
-.title .logo{
-  color:#f7df1e;
-  font-weight:bold;
-}
+.title .logo{ color:#f7df1e; font-weight:bold; }
 .tool-group{
   display:flex;
   gap:8px;
@@ -101,26 +82,11 @@ button{
   cursor:pointer;
   transition:0.2s;
 }
-.btn-run{
-  background:#25c26e;
-  color:#000;
-  font-weight:600;
-}
-.btn-run:hover{
-  background:#2ade7e;
-}
-.btn-default{
-  background:#3a3a3a;
-  color:#fff;
-}
-.btn-default:hover{
-  background:#4a4a4a;
-}
-.font-label{
-  color:#aaa;
-  font-size:14px;
-  margin:0 6px;
-}
+.btn-run{ background:#25c26e; color:#000; font-weight:600; }
+.btn-run:hover{ background:#2ade7e; }
+.btn-default{ background:#3a3a3a; color:#fff; }
+.btn-default:hover{ background:#4a4a4a; }
+.font-label{ color:#aaa; font-size:14px; margin:0 6px; }
 /* 提示条 */
 .toast{
   position:fixed;
@@ -134,16 +100,32 @@ button{
   z-index:1000;
   display:none;
 }
+/* 加载失败遮罩 */
+.load-fail{
+  position:absolute;
+  inset:0;
+  display:none;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  gap:12px;
+  background:#121212;
+  color:#ccc;
+  text-align:center;
+  padding:24px;
+}
+.load-fail h3{ color:#ff5555; }
+.load-fail p{ font-size:14px; line-height:1.7; }
+.load-fail button{ margin-top:8px; }
 /* 主体区域 */
 .main-wrap{
   flex:1;
   display:flex;
   flex-direction:column;
   overflow:hidden;
+  position:relative;
 }
-#editor{
-  width:100%;
-}
+#editor{ width:100%; }
 .resizer{
   height:6px;
   width:100%;
@@ -151,12 +133,8 @@ button{
   cursor:ns-resize;
   position:relative;
 }
-.resizer:hover{
-  background:#007acc;
-}
-.resizer.active{
-  background:#007acc;
-}
+.resizer:hover{ background:#007acc; }
+.resizer.active{ background:#007acc; }
 .console-panel{
   background:#1e1e1e;
   border-top:1px solid #333;
@@ -193,11 +171,8 @@ button{
   display:flex;
   gap:24px;
 }
-#fileInput{
-  display:none;
-}
+#fileInput{ display:none; }
 </style>
-<script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.45.0/min/vs/loader.js"></script>
 </head>
 <body>
 <div class="toast" id="toast"></div>
@@ -228,7 +203,7 @@ button{
     </div>
   </div>
 </div>
-<!-- 原工具栏 -->
+<!-- 工具栏 -->
 <div class="top-bar">
   <div class="title">
     <span class="logo">JS</span> Playground · JavaScript在线运行器
@@ -249,6 +224,11 @@ button{
 </div>
 <div class="main-wrap">
   <div id="editor"></div>
+  <div class="load-fail" id="loadFail">
+    <h3>编辑器资源加载失败</h3>
+    <p id="loadFailMsg">无法连接到代码编辑器 CDN，请检查网络后重试。</p>
+    <button class="btn-run" id="retryBtn">重新加载</button>
+  </div>
   <div class="resizer" id="resizer"></div>
   <div class="console-panel" id="consolePanel">
     <div class="console-header">
@@ -265,7 +245,71 @@ button{
 </div>
 <input type="file" id="fileInput" accept=".js,.txt">
 <iframe id="sandbox" sandbox="allow-scripts" style="display:none"></iframe>
+
 <script>
+/* ========== 多 CDN 依次降级加载 Monaco ========== */
+const MONACO_VERSION = '0.45.0';
+const CDN_LIST = [
+  { loader: 'https://fastly.jsdelivr.net/npm/monaco-editor@' + MONACO_VERSION + '/min/vs/loader.js',
+    vs: 'https://fastly.jsdelivr.net/npm/monaco-editor@' + MONACO_VERSION + '/min/vs' },
+  { loader: 'https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/' + MONACO_VERSION + '/min/vs/loader.js',
+    vs: 'https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/' + MONACO_VERSION + '/min/vs' },
+  { loader: 'https://cdn.jsdelivr.net/npm/monaco-editor@' + MONACO_VERSION + '/min/vs/loader.js',
+    vs: 'https://cdn.jsdelivr.net/npm/monaco-editor@' + MONACO_VERSION + '/min/vs' }
+];
+
+function loadScript(src, timeout){
+  return new Promise((resolve, reject)=>{
+    const s = document.createElement('script');
+    let settled = false;
+    const timer = setTimeout(()=>{
+      if(settled) return;
+      settled = true;
+      s.onload = s.onerror = null;
+      s.remove();
+      reject(new Error('timeout: ' + src));
+    }, timeout || 12000);
+    s.src = src;
+    s.onload = ()=>{ if(settled) return; settled = true; clearTimeout(timer); resolve(); };
+    s.onerror = ()=>{ if(settled) return; settled = true; clearTimeout(timer); s.remove(); reject(new Error('error: ' + src)); };
+    document.head.appendChild(s);
+  });
+}
+
+function loadAmd(){
+  return new Promise((resolve, reject)=>{
+    require(['vs/editor/editor.main'], resolve, reject);
+  });
+}
+
+async function bootMonaco(){
+  const failDom = document.getElementById('loadFail');
+  const failMsg = document.getElementById('loadFailMsg');
+  const errors = [];
+  for(const cdn of CDN_LIST){
+    try{
+      if(typeof require === 'undefined'){
+        await loadScript(cdn.loader, 12000);
+      }
+      require.config({ paths: { vs: cdn.vs } });
+      await loadAmd();
+      if(!window.monaco) throw new Error('monaco undefined');
+      failDom.style.display = 'none';
+      initEditor();
+      return;
+    }catch(err){
+      errors.push(err && err.message ? err.message : String(err));
+      try{ delete window.require; }catch(e){}
+      try{ delete window.define; }catch(e){}
+      try{ delete window.monaco; }catch(e){}
+    }
+  }
+  failMsg.textContent = '已尝试全部 CDN 镜像均失败，请检查网络或代理后重试。';
+  failDom.style.display = 'flex';
+  console.error('Monaco 加载失败：', errors);
+}
+
+/* ========== 全局状态 ========== */
 let editor;
 const outputDom = document.getElementById('output');
 const sandbox = document.getElementById('sandbox');
@@ -280,10 +324,11 @@ let currentFontSize = Number(localStorage.getItem('jsPlayFont')) || DEFAULT_FONT
 function showToast(msg){
   toastEl.textContent = msg;
   toastEl.style.display = 'block';
-  setTimeout(()=>toastEl.style.display='none',1500);
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(()=> toastEl.style.display = 'none', 1500);
 }
 
-// 拖拽分割条
+/* ========== 拖拽分割条 ========== */
 const resizer = document.getElementById('resizer');
 const consolePanel = document.getElementById('consolePanel');
 const editorDom = document.getElementById('editor');
@@ -294,8 +339,7 @@ function setLayout(){
   if(!editor) return;
   const mainWrapRect = document.querySelector('.main-wrap').getBoundingClientRect();
   const totalH = mainWrapRect.height;
-  const editorH = totalH - initConsoleHeight - 6;
-  editorDom.style.height = `${editorH}px`;
+  editorDom.style.height = `${totalH - initConsoleHeight - 6}px`;
   consolePanel.style.height = `${initConsoleHeight}px`;
   editor.layout();
 }
@@ -310,11 +354,10 @@ document.addEventListener('mousemove', (e)=>{
   const mouseY = e.clientY - mainWrapRect.top;
   const totalHeight = mainWrapRect.height;
   let consoleH = totalHeight - mouseY;
-  const minEditorH = 100;
-  const minConsoleH = 100;
+  const minEditorH = 100, minConsoleH = 100;
   consoleH = Math.max(minConsoleH, Math.min(totalHeight - minEditorH, consoleH));
   consolePanel.style.height = `${consoleH}px`;
-  editorDom.style.height = `${totalHeight - consoleH -6}px`;
+  editorDom.style.height = `${totalHeight - consoleH - 6}px`;
   editor.layout();
 });
 document.addEventListener('mouseup', ()=>{
@@ -323,10 +366,11 @@ document.addEventListener('mouseup', ()=>{
     resizer.classList.remove('active');
   }
 });
-window.addEventListener('resize',()=> setLayout());
+window.addEventListener('resize', ()=> setLayout());
 
-require.config({ paths: { vs: 'https://cdn.jsdelivr.net/npm/monaco-editor@0.45.0/min/vs' } });
-require(['vs/editor/editor.main'], ()=>{
+/* ========== 编辑器初始化 ========== */
+function initEditor(){
+  if(editor) return;
   monaco.languages.registerCompletionItemProvider("javascript", {
     provideCompletionItems: () => {
       const snippets = [
@@ -342,42 +386,45 @@ require(['vs/editor/editor.main'], ()=>{
         { label:"clog", insertText:"console.log(${1})$0", detail:"console.log" }
       ];
       return {
-        suggestions:snippets.map(s=>({
-          label:s.label,
-          kind:monaco.languages.CompletionItemKind.Snippet,
-          insertText:s.insertText,
+        suggestions: snippets.map(s=>({
+          label: s.label,
+          kind: monaco.languages.CompletionItemKind.Snippet,
+          insertText: s.insertText,
           insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
-          detail:s.detail
+          detail: s.detail
         }))
-      }
+      };
     }
   });
+
   const savedCode = localStorage.getItem('jsPlayCode');
   const defaultCode = `// JS Playground 在线运行器
 console.log("Hello World");
 let a = 100;
 let b = 200;
 console.log(a + b);
-console.log({obj: "测试对象", list:[1,2,3]});
+console.log({ obj: "测试对象", list: [1, 2, 3] });
 console.warn("⚠️ 警告信息");
 console.error("🔴 错误信息");
 `;
-  editor = monaco.editor.create(document.getElementById('editor'),{
+
+  editor = monaco.editor.create(document.getElementById('editor'), {
     value: savedCode || defaultCode,
-    language:"javascript",
-    theme:"vs-dark",
-    automaticLayout:false,
-    minimap:{enabled:true},
-    lineNumbers:"on",
+    language: "javascript",
+    theme: "vs-dark",
+    automaticLayout: false,
+    minimap: { enabled: true },
+    lineNumbers: "on",
     fontSize: currentFontSize,
     fontFamily: "'JetBrains Mono', Consolas, monospace",
     snippetSuggestions: "top",
     tabCompletion: "on",
-    suggest: {snippetsPreventQuickSuggestions:false},
-    mouseWheelZoom: true,
+    suggest: { snippetsPreventQuickSuggestions: false },
+    mouseWheelZoom: true
   });
   setLayout();
   outputDom.style.fontSize = currentFontSize + "px";
+
   function updateStat(){
     const model = editor.getModel();
     const pos = editor.getPosition();
@@ -387,35 +434,36 @@ console.error("🔴 错误信息");
   editor.onDidChangeCursorPosition(updateStat);
   editor.onDidChangeModelContent(updateStat);
   updateStat();
-  editor.onDidChangeConfiguration((event) => {
-    if (event.hasChanged(monaco.editor.EditorOption.fontSize)) {
+
+  editor.onDidChangeConfiguration((event)=>{
+    if(event.hasChanged(monaco.editor.EditorOption.fontSize)){
       currentFontSize = editor.getOption(monaco.editor.EditorOption.fontSize);
       localStorage.setItem('jsPlayFont', currentFontSize);
       outputDom.style.fontSize = currentFontSize + "px";
     }
   });
-});
+}
 
+/* ========== 字体控制 ========== */
 function setFontSize(size){
   currentFontSize = Math.max(6, size);
   localStorage.setItem('jsPlayFont', currentFontSize);
-  if(editor) editor.updateOptions({fontSize:currentFontSize});
+  if(editor) editor.updateOptions({ fontSize: currentFontSize });
   outputDom.style.fontSize = currentFontSize + "px";
 }
-document.getElementById("fontPlus").onclick = ()=> setFontSize(currentFontSize +2);
-document.getElementById("fontMinus").onclick = ()=> setFontSize(currentFontSize -2);
+document.getElementById("fontPlus").onclick = ()=> setFontSize(currentFontSize + 2);
+document.getElementById("fontMinus").onclick = ()=> setFontSize(currentFontSize - 2);
 document.getElementById("fontReset").onclick = ()=> setFontSize(DEFAULT_FONT_SIZE);
 
+/* ========== 功能函数 ========== */
 function saveToLocal(){
   if(!editor) return;
-  const code = editor.getValue();
-  localStorage.setItem('jsPlayCode', code);
+  localStorage.setItem('jsPlayCode', editor.getValue());
   showToast("✅ 已保存代码到浏览器本地");
 }
 function exportCodeFile(){
   if(!editor) return;
-  const code = editor.getValue();
-  const blob = new Blob([code], {type:"text/javascript"});
+  const blob = new Blob([editor.getValue()], { type: "text/javascript" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -423,16 +471,14 @@ function exportCodeFile(){
   a.click();
   URL.revokeObjectURL(url);
 }
-function importFile(){
-  document.getElementById('fileInput').click();
-}
+function importFile(){ document.getElementById('fileInput').click(); }
 function resetCode(){
   const defaultCode = `// JS Playground 在线运行器
 console.log("Hello World");
 let a = 100;
 let b = 200;
 console.log(a + b);
-console.log({obj: "测试对象", list:[1,2,3]});
+console.log({ obj: "测试对象", list: [1, 2, 3] });
 console.warn("⚠️ 警告信息");
 console.error("🔴 错误信息");
 `;
@@ -446,12 +492,13 @@ Ctrl + 鼠标滚轮：缩放字体
 Ctrl + + / -  缩放字体`);
 }
 
+/* ========== 事件绑定 ========== */
 document.getElementById('menu-saveLocal').onclick = saveToLocal;
 document.getElementById('menu-exportFile').onclick = exportCodeFile;
 document.getElementById('menu-importFile').onclick = importFile;
 document.getElementById('menu-reset').onclick = resetCode;
-document.getElementById('menu-fontPlus').onclick = ()=> setFontSize(currentFontSize+2);
-document.getElementById('menu-fontMinus').onclick = ()=> setFontSize(currentFontSize-2);
+document.getElementById('menu-fontPlus').onclick = ()=> setFontSize(currentFontSize + 2);
+document.getElementById('menu-fontMinus').onclick = ()=> setFontSize(currentFontSize - 2);
 document.getElementById('menu-fontDefault').onclick = ()=> setFontSize(DEFAULT_FONT_SIZE);
 document.getElementById('menu-shortcut').onclick = showShortcutHelp;
 
@@ -468,9 +515,8 @@ document.getElementById('copyBtn').onclick = async ()=>{
     showToast("❌ 复制失败");
   }
 };
-document.getElementById('clearConsoleBtn').onclick = ()=>{
-  outputDom.innerHTML = "";
-};
+document.getElementById('clearConsoleBtn').onclick = ()=>{ outputDom.innerHTML = ""; };
+document.getElementById('retryBtn').onclick = ()=> location.reload();
 
 document.getElementById('fileInput').onchange = async (e)=>{
   const file = e.target.files[0];
@@ -485,33 +531,24 @@ document.getElementById('fileInput').onchange = async (e)=>{
   e.target.value = '';
 };
 
-// 序列化输出，支持对象
-function formatValue(val){
-  try{
-    return JSON.stringify(val, null, 2);
-  }catch{
-    return String(val);
-  }
-}
+/* ========== 沙箱运行 ========== */
 const origin = location.origin;
 sandbox.srcdoc = `
 <script>
 const origin = '${origin}';
 function formatArgs(args){
-  return args.map(v=>{
-    try{ return JSON.stringify(v,null,2); }catch{ return String(v); }
+  return args.map(function(v){
+    try{ return JSON.stringify(v, null, 2); }catch(e){ return String(v); }
   }).join(' ');
 }
-const oldLog = console.log;
-const oldWarn = console.warn;
-const oldErr = console.error;
-console.log = function(...args){window.parent.postMessage({type:'log',text:formatArgs(args)}, origin);oldLog.apply(console,args);}
-console.warn = function(...args){window.parent.postMessage({type:'warn',text:formatArgs(args)}, origin);oldWarn.apply(console,args);}
-console.error = function(...args){window.parent.postMessage({type:'err',text:formatArgs(args)}, origin);oldErr.apply(console,args);}
-window.addEventListener('message', async (e)=>{
+const oldLog = console.log, oldWarn = console.warn, oldErr = console.error;
+console.log = function(){ var a=[].slice.call(arguments); window.parent.postMessage({type:'log', text:formatArgs(a)}, origin); oldLog.apply(console, a); };
+console.warn = function(){ var a=[].slice.call(arguments); window.parent.postMessage({type:'warn', text:formatArgs(a)}, origin); oldWarn.apply(console, a); };
+console.error = function(){ var a=[].slice.call(arguments); window.parent.postMessage({type:'err', text:formatArgs(a)}, origin); oldErr.apply(console, a); };
+window.addEventListener('message', function(e){
   if(e.origin !== origin) return;
-  if(e.data.type === 'run'){
-    const tid = setTimeout(()=>{
+  if(e.data && e.data.type === 'run'){
+    var tid = setTimeout(function(){
       window.parent.postMessage({type:'timeout'}, origin);
     }, ${RUN_TIMEOUT});
     try{
@@ -520,10 +557,10 @@ window.addEventListener('message', async (e)=>{
       window.parent.postMessage({type:'done'}, origin);
     }catch(err){
       clearTimeout(tid);
-      window.parent.postMessage({type:'syntaxErr',text:err.stack || err.message}, origin);
+      window.parent.postMessage({type:'syntaxErr', text: err && err.stack ? err.stack : String(err)}, origin);
     }
   }
-})
+});
 <\/script>
 `;
 
@@ -531,20 +568,21 @@ document.getElementById('runBtn').onclick = function(){
   if(!editor) return;
   outputDom.innerHTML = "";
   runStatus.textContent = "执行中...";
-  const code = editor.getValue();
-  sandbox.contentWindow.postMessage({type:"run",code}, origin);
+  sandbox.contentWindow.postMessage({ type: "run", code: editor.getValue() }, origin);
 };
+
 window.addEventListener('message', e=>{
   if(e.origin !== origin) return;
-  switch(e.data.type){
+  const d = e.data || {};
+  switch(d.type){
     case 'log':
-      outputDom.innerHTML += `<div class="log-text">${e.data.text}</div>`; break;
+      outputDom.innerHTML += `<div class="log-text">${d.text}</div>`; break;
     case 'warn':
-      outputDom.innerHTML += `<div class="warn-text">⚠️ ${e.data.text}</div>`; break;
+      outputDom.innerHTML += `<div class="warn-text">⚠️ ${d.text}</div>`; break;
     case 'err':
-      outputDom.innerHTML += `<div class="err-text">❌ ${e.data.text}</div>`; break;
+      outputDom.innerHTML += `<div class="err-text">❌ ${d.text}</div>`; break;
     case 'syntaxErr':
-      outputDom.innerHTML += `<div class="syntax-text">🔴 ${e.data.text}</div>`; break;
+      outputDom.innerHTML += `<div class="syntax-text">🔴 ${d.text}</div>`; break;
     case 'timeout':
       runStatus.textContent = "超时终止";
       outputDom.innerHTML += `<div class="timeout-text">⏱️ 代码执行超时，已终止</div>`;
@@ -556,16 +594,20 @@ window.addEventListener('message', e=>{
   outputDom.scrollTop = outputDom.scrollHeight;
 });
 
-document.addEventListener('keydown', function(e) {
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+/* ========== 快捷键 ========== */
+document.addEventListener('keydown', function(e){
+  if((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's'){
     e.preventDefault();
     saveToLocal();
   }
-  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 's') {
+  if((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 's'){
     e.preventDefault();
     exportCodeFile();
   }
 });
+
+/* 启动 */
+bootMonaco();
 </script>
 </body>
 </html>

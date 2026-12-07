@@ -163,6 +163,7 @@ button{
 .err-text{color:#ff5555;}
 .syntax-text{color:#ff7575;}
 .timeout-text{color:#5ccfe6;}
+.return-text{color:#82aaff;}
 .status-bar{
   padding:6px 16px;
   background:#007acc;
@@ -405,6 +406,7 @@ console.log(a + b);
 console.log({ obj: "测试对象", list: [1, 2, 3] });
 console.warn("⚠️ 警告信息");
 console.error("🔴 错误信息");
+undefined;
 `;
 
   editor = monaco.editor.create(document.getElementById('editor'), {
@@ -480,6 +482,7 @@ console.log(a + b);
 console.log({ obj: "测试对象", list: [1, 2, 3] });
 console.warn("⚠️ 警告信息");
 console.error("🔴 错误信息");
+undefined;
 `;
   if(editor) editor.setValue(defaultCode);
 }
@@ -536,10 +539,19 @@ document.getElementById('fileInput').onchange = async (e)=>{
    改用 e.source === sandbox.contentWindow 校验，postMessage 目标用 "*"。 */
 const SANDBOX_SRCDOC = `
 <script>
+function formatValue(v){
+  if (v === undefined) return 'undefined';
+  if (v === null) return 'null';
+  if (typeof v === 'string') return JSON.stringify(v);
+  try {
+    return JSON.stringify(v, null, 2);
+  } catch (err) {
+    return String(v);
+  }
+}
 function formatArgs(args){
   return args.map(function(v){
-    if(typeof v === 'string') return v;
-    try{ return JSON.stringify(v, null, 2); }catch(e){ return String(v); }
+    return formatValue(v);
   }).join(' ');
 }
 function send(payload){ window.parent.postMessage(payload, '*'); }
@@ -551,7 +563,8 @@ window.addEventListener('message', function(e){
   if(e.source !== window.parent) return;
   if(e.data && e.data.type === 'run'){
     try{
-      eval(e.data.code);
+      const result = eval(e.data.code);
+      send({type:'return', text: formatValue(result)});
       send({type:'done'});
     }catch(err){
       send({type:'syntaxErr', text: err && err.stack ? err.stack : String(err)});
@@ -627,6 +640,8 @@ window.addEventListener('message', e=>{
       outputDom.innerHTML += `<div class="warn-text">⚠️ ${d.text}</div>`; break;
     case 'err':
       outputDom.innerHTML += `<div class="err-text">❌ ${d.text}</div>`; break;
+    case 'return':
+      outputDom.innerHTML += `<div class="return-text">→ ${d.text}</div>`; break;
     case 'syntaxErr':
       clearTimeout(watchdog);
       runStatus.textContent = "执行出错";
